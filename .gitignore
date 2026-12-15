@@ -1,0 +1,14 @@
+# 环境和依赖
+.venv/
+node_modules/
+.next/
+.env
+
+# 运行时生成的日志和结果（可以重新跑出来）
+logs/
+results/
+*.log
+
+# 工具产生的临时文件
+.playwright-mcp/
+__pycache__/

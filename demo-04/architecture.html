@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>压力下的 Agent 评测</title>
+<meta name="claude:search" content="Architecture diagram and results of a demo that runs an Inspect AI agent evaluation while GuideLLM load-tests the same local Ollama model. Shows the components on Windows and WSL, the order the script runs them, and measured slowdown per model call. Also called a load test plus eval setup, stress-test architecture.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#101418);--ink:light-dark(#101418,#eef1f4);--slate:light-dark(#5b6573,#9aa4b2);--line:light-dark(#d9dee4,#2a313a);--panel:light-dark(#f4f6f8,#171c22);--hot:#ffd84a;--hot-ink:#101418}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Manrope,"PingFang SC","Microsoft YaHei","Noto Sans SC",sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(30px,4.4vw,46px);line-height:1.1;margin:0 0 12px;font-weight:700}
+h2{font-size:24px;line-height:1.2;margin:0 0 16px;font-weight:700}
+p{margin:0 0 12px;max-width:70ch}
+.lede{color:var(--slate);font-size:17px}
+.scroll{overflow-x:auto}
+figure{margin:20px 0 0}
+figcaption{color:var(--slate);font-size:14px;margin-top:10px;max-width:80ch}
+svg.arch{display:block;width:100%;min-width:760px;height:auto;color:var(--ink)}
+svg.arch text{font:14px Manrope,"PingFang SC","Microsoft YaHei",sans-serif;fill:currentColor}
+svg.arch .sm{font-size:12.5px;fill:var(--slate)}
+svg.arch .b{font-weight:700;font-size:15px}
+svg.arch .box{fill:var(--panel);stroke:currentColor;stroke-width:1.3}
+svg.arch .zone{fill:none;stroke:var(--slate);stroke-width:1.2;stroke-dasharray:6 5}
+svg.arch .hot{fill:var(--hot);stroke:#101418;stroke-width:1.3}
+svg.arch .hot+text,svg.arch .hotT{fill:var(--hot-ink)}
+svg.arch .ar{fill:none;stroke:currentColor;stroke-width:1.4}
+.alt{background:var(--panel)}
+.key{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:28px;align-items:start}
+@media(max-width:820px){.key{grid-template-columns:minmax(0,1fr)}}
+.slab{background:var(--hot);color:var(--hot-ink);padding:22px 24px}
+.slab .big{font-size:clamp(36px,6vw,56px);font-weight:700;line-height:1.05}
+.slab p{margin:8px 0 0}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0;border-top:1px solid var(--line);margin-top:20px}
+.figs div{padding:14px 12px 14px 0;border-bottom:1px solid var(--line)}
+.figs b{display:block;font-size:26px;line-height:1.2}
+.figs span{color:var(--slate);font-size:14px}
+.bars{display:grid;gap:14px}
+.bar{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:10px;align-items:center;font-size:14px}
+.track{display:grid;gap:4px}
+.fill{height:20px;display:flex;align-items:center;padding-inline:8px;font-size:13px;white-space:nowrap}
+.f0{background:var(--slate);color:var(--bg)}
+.f1{background:var(--hot);color:var(--hot-ink)}
+.legend{font-size:13px;color:var(--slate);margin-top:8px}
+.legend i{display:inline-block;width:12px;height:12px;vertical-align:-1px;margin-inline:0 6px}
+.tl{display:grid;gap:10px;margin-top:8px}
+.row{display:grid;grid-template-columns:11em minmax(0,1fr);gap:12px;align-items:center;font-size:14px}
+.lane{position:relative;height:26px;background:var(--panel);border:1px solid var(--line)}
+.seg{position:absolute;top:0;bottom:0;display:flex;align-items:center;padding-inline:6px;font-size:12.5px;white-space:nowrap;overflow:hidden}
+.alt .lane{background:var(--bg)}
+.axis{display:flex;justify-content:space-between;font-size:12.5px;color:var(--slate);margin-left:calc(11em + 12px)}
+ol{padding-left:1.3em;margin:0}li{margin-bottom:8px;max-width:75ch}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--slate);font-weight:600;font-size:14px}
+code{font-family:ui-monospace,Consolas,monospace;font-size:.92em}
+pre{background:var(--panel);padding:14px 16px;margin:0;overflow-x:auto;font-size:14px;line-height:1.5}
+.code{position:relative;margin-top:8px}
+.copy{position:absolute;top:8px;right:8px;min-height:36px;padding:0 14px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;font-size:14px;cursor:pointer}
+.copy:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.note{font-size:14px;color:var(--slate)}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--slate)}.stack td:empty{display:none}.row{grid-template-columns:minmax(0,1fr)}.axis{margin-left:0}.bar{grid-template-columns:minmax(0,1fr)}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+
+<section class="band"><div class="wrap">
+<h1>压力下的 Agent 评测：GuideLLM 加压，Inspect 记录每一步</h1>
+<p class="lede">同一个本地模型，GuideLLM 在 WSL 里扮演背景用户持续发请求，Inspect 同时跑 demo-02 的订单 Agent。Inspect 记下每次模型调用和工具调用的耗时，GuideLLM 记下服务整体的延迟和吞吐，最后按时间戳对齐比较。</p>
+<figure>
+<div class="scroll">
+<svg class="arch" viewBox="0 0 1000 560" role="img" aria-label="架构图：Inspect 和 GuideLLM 同时向同一个 Ollama 发请求，各自写出记录，compare.py 按时间戳对齐两份记录">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+
+<rect class="zone" x="16" y="16" width="968" height="528"/>
+<text x="32" y="40" class="b">Windows 主机</text>
+<rect class="zone" x="688" y="176" width="280" height="350"/>
+<text x="704" y="200" class="b">WSL Ubuntu</text>
+<text x="704" y="219" class="sm">镜像网络</text>
+
+<rect class="box" x="40" y="64" width="250" height="76"/>
+<text x="56" y="94" class="b">run_demo.py</text>
+<text x="56" y="118" class="sm">编排：按顺序启动各步骤</text>
+
+<rect class="box" x="40" y="232" width="270" height="150"/>
+<text x="56" y="260" class="b">Inspect AI（.venv）</text>
+<text x="56" y="284">demo-02/agent.py</text>
+<text x="56" y="308" class="sm">react() 循环：思考 → 调工具 → 看结果</text>
+<text x="56" y="332" class="sm">get_order / get_price 在本进程里执行</text>
+<text x="56" y="356" class="sm">epochs=2：3 题 × 2 遍</text>
+
+<rect class="hot" x="400" y="250" width="200" height="112"/>
+<text x="416" y="280" class="b hotT">Ollama :11434</text>
+<text x="416" y="304" class="hotT">gemma4:e2b-it-qat</text>
+<text x="416" y="328" class="hotT" style="font-size:12.5px">同一个模型、同一块显卡</text>
+<text x="416" y="348" class="hotT" style="font-size:12.5px">两边的请求在这里争抢</text>
+
+<rect class="box" x="712" y="250" width="236" height="112"/>
+<text x="728" y="280" class="b">GuideLLM</text>
+<text x="728" y="304" class="sm">concurrent：2 路持续并发</text>
+<text x="728" y="328" class="sm">随机文本 200 token 输入</text>
+<text x="728" y="352" class="sm">加压 180 秒</text>
+
+<rect class="box" x="40" y="452" width="270" height="70"/>
+<text x="56" y="481" class="b">logs/baseline、logs/load</text>
+<text x="56" y="504" class="sm">.eval：每一步的开始时间和耗时</text>
+
+<rect class="box" x="400" y="452" width="200" height="70"/>
+<text x="416" y="481" class="b">compare.py</text>
+<text x="416" y="504" class="sm">对齐时间戳，输出 3 张表</text>
+
+<rect class="box" x="712" y="452" width="236" height="70"/>
+<text x="728" y="481" class="b">results/guidellm.json</text>
+<text x="728" y="504" class="sm">延迟、首 token 时间、吞吐</text>
+
+<path class="ar" d="M165 140V228" marker-end="url(#ah)"/>
+<text x="176" y="180" class="sm">① 无压力评测</text>
+<text x="176" y="200" class="sm">③ 有压力评测</text>
+
+<path class="ar" d="M290 102H920V246" marker-end="url(#ah)"/>
+<text x="560" y="94" class="sm">② wsl.exe 启动，等 20 秒再开始 ③</text>
+
+<path class="ar" d="M310 290H396" marker-end="url(#ah)"/>
+<text x="316" y="280" class="sm">Agent 请求</text>
+<text x="316" y="312" class="sm">每题约 3 轮</text>
+
+<path class="ar" d="M712 306H604" marker-end="url(#ah)"/>
+<text x="616" y="296" class="sm">背景请求</text>
+<text x="616" y="328" class="sm">始终 2 个在途</text>
+
+<path class="ar" d="M165 382V448" marker-end="url(#ah)"/>
+<text x="176" y="420" class="sm">写日志</text>
+
+<path class="ar" d="M830 362V448" marker-end="url(#ah)"/>
+<text x="840" y="410" class="sm">经 /mnt/c 写入</text>
+
+<path class="ar" d="M310 487H396" marker-end="url(#ah)"/>
+<path class="ar" d="M712 487H604" marker-end="url(#ah)"/>
+<text x="500" y="440" class="sm" text-anchor="middle">④ 最后由 run_demo.py 调用</text>
+</svg>
+</div>
+<figcaption>两条请求流汇入同一个 Ollama（黄色）。Inspect 只知道自己每一步慢了多少，GuideLLM 只知道服务整体有多忙；compare.py 用两份记录里的时间戳，确认 Inspect 的每次模型调用都发生在加压期间，再把两边放在一起看。</figcaption>
+</figure>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>运行顺序</h2>
+<p>按实测耗时画的示意，横轴是秒。GuideLLM 先启动并预热 20 秒，压力稳定后 Inspect 才开考；考完后等 GuideLLM 跑满 180 秒、写出结果，再做对比。</p>
+<div class="tl" id="tl"></div>
+<div class="axis" id="axis"></div>
+</div></section>
+
+<section class="band"><div class="wrap">
+<h2>实测结果：答得一样对，但每一步慢了约 3 倍</h2>
+<div class="key">
+<div>
+<div class="slab">
+<div class="big">11.2 → 32.9 秒</div>
+<p>每次模型调用的平均耗时，从无压力到有 2 路背景并发。</p>
+</div>
+<div class="figs">
+<div><b>6/6 → 6/6</b><span>结果正确（includes）</span></div>
+<div><b>6/6 → 6/6</b><span>过程正确（used_tools）</span></div>
+<div><b>34.1 → 99.0 秒</b><span>每道题平均耗时</span></div>
+<div><b>0</b><span>出错或超时的题目</span></div>
+</div>
+</div>
+<div>
+<p><b>切片明细</b>：第 2 题（A002 总金额）第 1 遍的 3 次模型调用。工具调用都在 0.01 秒以内，时间几乎全花在模型上。</p>
+<div class="bars" id="bars"></div>
+<div class="legend"><i class="f0"></i>无压力　<i class="f1"></i>有压力</div>
+</div>
+</div>
+
+<h2 style="margin-top:36px">GuideLLM 看到的服务状态</h2>
+<div class="scroll">
+<table class="stack">
+<thead><tr><th>指标</th><th>数值</th><th>含义</th></tr></thead>
+<tbody id="gl"></tbody>
+</table>
+</div>
+<p class="note" style="margin-top:12px">以上是一次运行的结果，2026-12-15 在本机测得；加压时长当时是 300 秒，现已改为 180 秒。模型每次回答不同，数字会有浮动。</p>
+</div></section>
+
+<section class="band alt"><div class="wrap">
+<h2>怎么运行</h2>
+<p>在 Windows 的 PowerShell 里执行，全程约 4 分钟：</p>
+<div class="code"><button class="copy" id="copy" type="button">复制</button><pre id="cmd">cd c:\ntt-data\inspect-ai-demo\demo-04
+..\.venv\Scripts\activate
+python run_demo.py</pre></div>
+<p style="margin-top:16px">只想重新看对比结果，不重跑：<code>python compare.py</code>。单题的每一步也可以用 <code>inspect view --log-dir logs\load</code> 打开查看。</p>
+
+<h2 style="margin-top:32px">搭建时踩过的坑</h2>
+<ol>
+<li><b>GuideLLM 不能在 Windows 上运行。</b>它的工作进程用了 Linux 才有的管道操作，所以装在 WSL Ubuntu 的 <code>~/guidellm-venv</code> 里。</li>
+<li><b>WSL 默认访问不到 Windows 上的 Ollama。</b>在 <code>%USERPROFILE%\.wslconfig</code> 里设置了 <code>networkingMode=mirrored</code>，WSL 的 localhost 就是 Windows 的 localhost。删掉这行并执行 <code>wsl --shutdown</code> 即可撤销。</li>
+<li><b>Ollama 没有 <code>/health</code> 地址。</b>所以关掉了 GuideLLM 启动时的检查：<code>validate_backend=false</code>。</li>
+<li><b>Ollama 的模型名不是 Hugging Face 的名字。</b>GuideLLM 需要分词器来生成指定长度的随机文本，这里借用公开的 <code>Qwen/Qwen3-4B</code> 分词器，token 数会有少量偏差。</li>
+<li><b><code>max_tokens=150</code> 没有限住输出。</b>Gemma 会先思考，实际每个请求输出约 1,400 个 token。这让压力比设定的更大，对比更明显。</li>
+</ol>
+</div></section>
+
+<script>
+{
+const T=260;
+const lanes=[
+ ["Inspect 无压力",[[0,44,"① 44 秒","f0"]]],
+ ["GuideLLM",[[45,65,"预热","f0"],[65,225,"② 2 路持续加压，180 秒","f1"]]],
+ ["Inspect 有压力",[[65,171,"③ 6 次答题，约 106 秒","f1"]]],
+ ["compare.py",[[226,240,"④","f0"]]]
+];
+document.getElementById('tl').innerHTML=lanes.map(([n,s])=>`<div class="row"><div>${n}</div><div class="lane">${s.map(([a,b,t,c])=>`<div class="seg ${c}" style="left:${a/T*100}%;width:${(b-a)/T*100}%" title="${t}">${t}</div>`).join('')}</div></div>`).join('');
+document.getElementById('axis').innerHTML=[0,60,120,180,240].map(x=>`<span>${x}</span>`).join('');
+
+const steps=[["第 1 次调用",9.56,29.33],["第 2 次调用",11.92,33.59],["第 3 次调用",13.30,34.44]];
+const M=36;
+document.getElementById('bars').innerHTML=steps.map(([n,a,b])=>`<div class="bar"><div>${n}</div><div class="track"><div class="fill f0" style="width:${a/M*100}%">${a.toFixed(1)} 秒</div><div class="fill f1" style="width:${b/M*100}%">${b.toFixed(1)} 秒</div></div></div>`).join('');
+
+const gl=[["背景并发数","2","GuideLLM 始终保持 2 个请求在途"],["完成 / 未完成 / 出错","25 / 2 / 0","未完成的是加压结束时还没跑完的请求"],["单个请求平均耗时","23.4 秒","从发出到收完整个回答"],["首 token 时间","13.2 秒","收到第一个字的时间，包括思考内容"],["首个正式输出时间","19.7 秒","思考结束、开始正式回答的时间"],["每秒输出 token","84.5","整个服务的产出速度"]];
+document.getElementById('gl').innerHTML=gl.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('');
+
+const btn=document.getElementById('copy');
+btn.addEventListener('click',async()=>{try{await navigator.clipboard.writeText(document.getElementById('cmd').textContent);btn.textContent='已复制'}catch(e){btn.textContent='请手动复制'}setTimeout(()=>btn.textContent='复制',1800)});
+}
+</script>
+</body>
+</html>
